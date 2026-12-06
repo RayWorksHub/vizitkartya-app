@@ -531,6 +531,7 @@ jobs:
           exit 1
 
       - name: Expire superseded TestFlight 9+ builds
+        if: github.event_name == 'push'
         shell: bash
         env:
           VIZIT_TARGET_BUILD_VERSION: ${{ github.run_number }}
