@@ -478,16 +478,21 @@ final class AppStore: ObservableObject {
     func deleteAccount(confirmation: String) async {
         if let issue = AuthValidation.deletionPhrase(confirmation) { message = issue; return }
         await performAuth(defaultError: "A fiók törlése nem sikerült; semmilyen helyi adatot nem töröltünk.") {
-            guard let cloud = self.cloud else { return }
-            try await cloud.deleteAccount()
+            guard let cloud = self.cloud, let ownerID = self.userID else { throw CloudError.invalidRequest }
+            let directory = try self.accountDirectory(for: ownerID)
+            try await cloud.deleteAccount(ownerID: ownerID)
             cloud.forgetOfflineAccount()
-            try self.catalogStore?.reset()
-            try self.fileStore?.reset()
-            try self.syncStore?.reset()
             try? await cloud.logout()
             self.clearUser()
             self.authStatus = .signedOut
-            self.message = "A fiókot és a hozzá tartozó szerveradatokat töröltük."
+            do {
+                if FileManager.default.fileExists(atPath: directory.path) {
+                    try FileManager.default.removeItem(at: directory)
+                }
+                self.message = "A fiókot és a hozzá tartozó adatokat töröltük."
+            } catch {
+                self.message = "A szerverfiókot töröltük. A helyi névjegyfájlok törlése nem fejeződött be."
+            }
         }
     }
 

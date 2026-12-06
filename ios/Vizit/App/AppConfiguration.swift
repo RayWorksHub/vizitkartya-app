@@ -2,6 +2,7 @@ import Foundation
 
 struct AppConfiguration: Sendable {
     let supabaseURL: URL
+    let backendBaseURL: URL?
     let publishableKey: String
     let callbackURL: URL
     let googleSignInEnabled: Bool
@@ -33,6 +34,17 @@ struct AppConfiguration: Sendable {
         guard supabaseURL.path.isEmpty || supabaseURL.path == "/" else {
             throw ConfigurationError.invalid("VIZITSupabaseURL")
         }
+        let backendKey = "VIZITBackendBaseURL"
+        let backendBaseURL: URL?
+        if (try? value(backendKey)) != nil {
+            let url = try httpsURL(backendKey)
+            guard (url.path.isEmpty || url.path == "/"), url.query == nil, url.fragment == nil else {
+                throw ConfigurationError.invalid(backendKey)
+            }
+            backendBaseURL = url
+        } else {
+            backendBaseURL = nil
+        }
         let key = try value("VIZITSupabaseKey")
         guard key.count >= 20, !key.unicodeScalars.contains(where: CharacterSet.whitespacesAndNewlines.contains)
         else { throw ConfigurationError.invalid("VIZITSupabaseKey") }
@@ -48,6 +60,7 @@ struct AppConfiguration: Sendable {
 
         return AppConfiguration(
             supabaseURL: supabaseURL,
+            backendBaseURL: backendBaseURL,
             publishableKey: key,
             callbackURL: callback,
             googleSignInEnabled: googleSetting == "YES",

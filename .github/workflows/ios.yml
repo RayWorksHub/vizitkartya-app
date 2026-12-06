@@ -24,6 +24,7 @@ jobs:
       # Supabase publishable keys are designed to ship in clients. Authorization
       # is enforced by RLS; service-role credentials must never appear here.
       VIZIT_SUPABASE_URL: https://db.vizitkartyam.hu
+      VIZIT_BACKEND_BASE_URL: https://api.vizitkartyam.hu
       VIZIT_SUPABASE_KEY: sb_publishable_mGQ-ZO5YzyhWl6sMQJtNgH_hLZTAGiC
       VIZIT_PRIVACY_POLICY_URL: ${{ secrets.VIZIT_PRIVACY_POLICY_URL }}
       VIZIT_PRIVACY_POLICY_VERSION: ${{ secrets.VIZIT_PRIVACY_POLICY_VERSION }}
@@ -47,6 +48,7 @@ jobs:
           assert values['publicProfileBaseUrl'] == os.environ['VIZIT_PUBLIC_PROFILE_BASE_URL']
           auth = dict(line.strip().split('=',1) for line in open('config/android-node.properties') if '=' in line and not line.startswith('#'))
           assert auth['authUrl'] == os.environ['VIZIT_SUPABASE_URL']
+          assert auth['backendBaseUrl'] == os.environ['VIZIT_BACKEND_BASE_URL']
           assert auth['authPublishableKey'] == os.environ['VIZIT_SUPABASE_KEY']
           # The Ganzmain database intentionally starts without the three legacy
           # profiles, so verify the configured site itself instead of a removed slug.
@@ -78,13 +80,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in VIZIT_SUPABASE_URL VIZIT_SUPABASE_KEY VIZIT_AUTH_SCHEME VIZIT_PRIVACY_POLICY_URL VIZIT_PRIVACY_POLICY_VERSION VIZIT_TERMS_URL VIZIT_TERMS_VERSION; do
+          for name in VIZIT_SUPABASE_URL VIZIT_SUPABASE_KEY VIZIT_BACKEND_BASE_URL VIZIT_AUTH_SCHEME VIZIT_PRIVACY_POLICY_URL VIZIT_PRIVACY_POLICY_VERSION VIZIT_TERMS_URL VIZIT_TERMS_VERSION; do
             test -n "${!name}" || { echo "Missing required configuration: $name"; exit 1; }
           done
           test "$VIZIT_AUTH_SCHEME" = 'vizit' || { echo 'Unsafe or stale auth callback scheme'; exit 1; }
           node - <<'NODE'
           const values = [
             process.env.VIZIT_SUPABASE_URL,
+            process.env.VIZIT_BACKEND_BASE_URL,
             process.env.VIZIT_PRIVACY_POLICY_URL,
             process.env.VIZIT_TERMS_URL,
             process.env.VIZIT_PUBLIC_PROFILE_BASE_URL,
@@ -164,6 +167,7 @@ jobs:
           args+=(-resultBundlePath "$RUNNER_TEMP/VIZIT-iPhone.xcresult" -parallel-testing-enabled NO)
           args+=(ARCHS=arm64 ONLY_ACTIVE_ARCH=YES)
           args+=(VIZIT_SUPABASE_URL="$VIZIT_SUPABASE_URL" VIZIT_SUPABASE_KEY="$VIZIT_SUPABASE_KEY")
+          args+=(VIZIT_BACKEND_BASE_URL="$VIZIT_BACKEND_BASE_URL")
           args+=(VIZIT_AUTH_SCHEME="$VIZIT_AUTH_SCHEME" VIZIT_GOOGLE_SIGN_IN_ENABLED="$VIZIT_GOOGLE_SIGN_IN_ENABLED")
           args+=(VIZIT_PRIVACY_POLICY_URL="$VIZIT_PRIVACY_POLICY_URL")
           args+=(VIZIT_PRIVACY_POLICY_VERSION="$VIZIT_PRIVACY_POLICY_VERSION" VIZIT_TERMS_URL="$VIZIT_TERMS_URL")
@@ -230,6 +234,7 @@ jobs:
           args+=(-clonedSourcePackagesDirPath "$RUNNER_TEMP/spm" -disableAutomaticPackageResolution)
           args+=(CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER")
           args+=(VIZIT_SUPABASE_URL="$VIZIT_SUPABASE_URL" VIZIT_SUPABASE_KEY="$VIZIT_SUPABASE_KEY")
+          args+=(VIZIT_BACKEND_BASE_URL="$VIZIT_BACKEND_BASE_URL")
           args+=(VIZIT_AUTH_SCHEME="$VIZIT_AUTH_SCHEME" VIZIT_GOOGLE_SIGN_IN_ENABLED="$VIZIT_GOOGLE_SIGN_IN_ENABLED")
           args+=(VIZIT_PRIVACY_POLICY_URL="$VIZIT_PRIVACY_POLICY_URL")
           args+=(VIZIT_PRIVACY_POLICY_VERSION="$VIZIT_PRIVACY_POLICY_VERSION" VIZIT_TERMS_URL="$VIZIT_TERMS_URL")
@@ -253,6 +258,7 @@ jobs:
           grep -A4 LC_BUILD_VERSION "$RUNNER_TEMP/VIZIT-load-commands.txt" | grep -Eq 'platform[[:space:]]+2'
           ! grep -R -Fq '$(' "$app/Info.plist"
           test "$(plutil -extract VIZITSupabaseURL raw "$app/Info.plist")" = "$VIZIT_SUPABASE_URL"
+          test "$(plutil -extract VIZITBackendBaseURL raw "$app/Info.plist")" = "$VIZIT_BACKEND_BASE_URL"
           test "$(plutil -extract VIZITAuthScheme raw "$app/Info.plist")" = "$VIZIT_AUTH_SCHEME"
           test "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$app/Info.plist")" = "$VIZIT_AUTH_SCHEME"
           test "$(plutil -extract VIZITGoogleSignInEnabled raw "$app/Info.plist")" = "$VIZIT_GOOGLE_SIGN_IN_ENABLED"
@@ -305,6 +311,7 @@ jobs:
     timeout-minutes: 45
     env:
       VIZIT_SUPABASE_URL: https://db.vizitkartyam.hu
+      VIZIT_BACKEND_BASE_URL: https://api.vizitkartyam.hu
       VIZIT_SUPABASE_KEY: sb_publishable_mGQ-ZO5YzyhWl6sMQJtNgH_hLZTAGiC
       VIZIT_PRIVACY_POLICY_URL: ${{ secrets.VIZIT_PRIVACY_POLICY_URL }}
       VIZIT_PRIVACY_POLICY_VERSION: ${{ secrets.VIZIT_PRIVACY_POLICY_VERSION }}
@@ -355,6 +362,7 @@ jobs:
             test -n "${!name}" || { echo "Missing required TestFlight secret: $name"; exit 1; }
           done
           grep -Fxq "authUrl=$VIZIT_SUPABASE_URL" config/android-node.properties
+          grep -Fxq "backendBaseUrl=$VIZIT_BACKEND_BASE_URL" config/android-node.properties
           grep -Fxq "authPublishableKey=$VIZIT_SUPABASE_KEY" config/android-node.properties
 
       - name: Resolve exact Swift dependencies
@@ -430,6 +438,7 @@ jobs:
           # inherited by Swift package targets that cannot use provisioning profiles.
           args+=(CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER")
           args+=(VIZIT_SUPABASE_URL="$VIZIT_SUPABASE_URL" VIZIT_SUPABASE_KEY="$VIZIT_SUPABASE_KEY")
+          args+=(VIZIT_BACKEND_BASE_URL="$VIZIT_BACKEND_BASE_URL")
           args+=(VIZIT_AUTH_SCHEME="$VIZIT_AUTH_SCHEME" VIZIT_GOOGLE_SIGN_IN_ENABLED="$VIZIT_GOOGLE_SIGN_IN_ENABLED")
           args+=(VIZIT_PRIVACY_POLICY_URL="$VIZIT_PRIVACY_POLICY_URL")
           args+=(VIZIT_PRIVACY_POLICY_VERSION="$VIZIT_PRIVACY_POLICY_VERSION" VIZIT_TERMS_URL="$VIZIT_TERMS_URL")
@@ -470,6 +479,7 @@ jobs:
           print('Validated iOS version:', version)
           PY
           test "$(plutil -extract VIZITSupabaseURL raw "$app/Info.plist")" = "$VIZIT_SUPABASE_URL"
+          test "$(plutil -extract VIZITBackendBaseURL raw "$app/Info.plist")" = "$VIZIT_BACKEND_BASE_URL"
           test "$(plutil -extract VIZITAuthScheme raw "$app/Info.plist")" = "$VIZIT_AUTH_SCHEME"
           test "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$app/Info.plist")" = "$VIZIT_AUTH_SCHEME"
           security cms -D -i "$app/embedded.mobileprovision" > "$RUNNER_TEMP/VIZIT-embedded-profile.plist"

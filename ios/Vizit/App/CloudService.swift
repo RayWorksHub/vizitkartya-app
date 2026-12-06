@@ -429,8 +429,25 @@ final class CloudService: @unchecked Sendable {
         return AppFeatureFlags(rows: rows)
     }
 
-    func deleteAccount() async throws {
-        try await client.functions.invoke("delete-account")
+    func deleteAccount(ownerID: UUID) async throws {
+        let session = try await requireOwnerSession(ownerID)
+        let authorization = "Bearer \(session.accessToken)"
+        guard let backend = configuration.backendBaseURL else {
+            try await client.functions.invoke(
+                "delete-account",
+                options: .init(headers: ["Authorization": authorization])
+            )
+            return
+        }
+        guard let url = RESTURLBuilder.make(baseURL: backend, path: ["api", "account"], query: []) else {
+            throw CloudError.invalidRequest
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        let (_, response) = try await http.data(for: request, delegate: RedirectBlocker())
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 204 else { throw CloudError.server(status: status, code: nil) }
     }
 
     func fetchProfile(ownerID: UUID, profileID: UUID? = nil,
@@ -689,7 +706,7 @@ final class CloudService: @unchecked Sendable {
         else { throw ProfileError.invalidPhoto }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
         request.setValue("image/jpeg,image/png,image/webp", forHTTPHeaderField: "Accept")
-        let (stream, response) = try await http.bytes(for: request, delegate: PhotoRedirectBlocker())
+        let (stream, response) = try await http.bytes(for: request, delegate: RedirectBlocker())
         guard let response = response as? HTTPURLResponse, response.statusCode == 200,
               response.expectedContentLength <= 3 * 1024 * 1024 else { throw ProfileError.invalidPhoto }
         var bytes = Data()
@@ -793,7 +810,7 @@ enum CloudError: LocalizedError {
 }
 
 
-private final class PhotoRedirectBlocker: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+private final class RedirectBlocker: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,

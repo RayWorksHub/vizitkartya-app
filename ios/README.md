@@ -20,6 +20,7 @@ Az iPhone nem tud Android HCE-szerű NFC-névjegyként működni. Ezt a kliens n
 Az Xcode buildbe a következő build settingeknek kell bekerülniük; értéküket ne commitold:
 
 - VIZIT_SUPABASE_URL
+- VIZIT_BACKEND_BASE_URL (Ganzmain központi API és fióktörlés)
 - VIZIT_SUPABASE_KEY (kliensoldali publishable/anon kulcs, service-role kulcs soha)
 - VIZIT_AUTH_SCHEME (vizit)
 - VIZIT_GOOGLE_SIGN_IN_ENABLED (csak ténylegesen konfigurált provider esetén YES)
