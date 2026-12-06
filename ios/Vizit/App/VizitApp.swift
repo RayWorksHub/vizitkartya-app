@@ -58,6 +58,7 @@ final class AppStore: ObservableObject {
     @Published private(set) var authStatus: AuthStatus = .launching
     @Published private(set) var syncStatus: SyncStatus = .localOnly
     @Published private(set) var profileLoadStatus: ProfileLoadStatus = .loading
+    @Published private(set) var sessionIssue: SessionRestoreIssue?
     @Published private(set) var featureFlags = AppFeatureFlags()
     @Published private(set) var storageError: String?
     @Published private(set) var message: String?
@@ -77,6 +78,7 @@ final class AppStore: ObservableObject {
     private var catalogRefreshInFlight = false
     private var pendingCatalogSyncInFlight = false
     private var syncFailureMessage: String?
+    private var restoringSession = false
     private let uiTesting: Bool
     private let signupLoginKey = "vizit.require-login-after-signup"
 
@@ -106,6 +108,9 @@ final class AppStore: ObservableObject {
                 authStatus = .authenticated
                 syncStatus = .localOnly
                 profileLoadStatus = .ready
+                if ProcessInfo.processInfo.arguments.contains("--ui-test-stale-session") {
+                    showSessionIssue(.signInRequired, showAlert: false)
+                }
             } catch {
                 storageError = error.localizedDescription
                 authStatus = .authenticated
@@ -125,6 +130,7 @@ final class AppStore: ObservableObject {
 
     var hasProfile: Bool { !profile.displayName.isEmpty }
     var accountEmail: String { userEmail }
+    var lastLoginEmail: String { cloud?.offlineAccount?.email ?? "" }
     var accountID: UUID? { userID }
     var isOnline: Bool { authStatus == .authenticated }
     var activeCardPresentation: CardPresentation {
@@ -278,32 +284,78 @@ final class AppStore: ObservableObject {
             authStatus = .signedOut
             return
         }
-        guard let cached = cloud.cachedSession else {
+        let cached = cloud.cachedSession.map { OfflineAccount($0.user) }
+        guard let account = cached ?? cloud.offlineAccount else {
             authStatus = .signedOut
             return
         }
         do {
-            try configureStorage(for: cached.user.id)
-            userEmail = cached.user.email ?? ""
+            if let cached { try cloud.rememberOfflineAccount(cached) }
+            try configureStorage(for: account.id)
+            userEmail = account.email
         } catch {
             storageError = error.localizedDescription
             authStatus = .offline
+            profileLoadStatus = .unavailable
             return
         }
+        await restoreOnlineSession(showAlert: true)
+    }
+
+    private func restoreOnlineSession(showAlert: Bool) async {
+        guard !restoringSession, !busy, let cloud, let ownerID = userID else { return }
+        restoringSession = true
+        defer { restoringSession = false }
         do {
-            let current = try await cloud.validSession()
+            let current = try await cloud.restoredUser()
+            guard userID == ownerID else { return }
             guard !UserDefaults.standard.bool(forKey: signupLoginKey) else {
                 clearUser(); authStatus = .signedOut; return
             }
-            userEmail = current.user.email ?? ""
+            guard current.id == ownerID else { throw CloudError.accountMismatch }
+            userEmail = current.email ?? ""
+            sessionIssue = nil
             authStatus = .authenticated
             await completeInitialProfileLoad()
         } catch {
-            authStatus = .offline
-            syncStatus = .pending
-            profileLoadStatus = hasProfile ? .ready : .unavailable
-            message = "Nincs hálózati kapcsolat. A helyi névjegyed olvasható és szerkeszthető; a feltöltés később újrapróbálható."
+            guard userID == ownerID else { return }
+            showSessionIssue(restoreIssue(for: error), showAlert: showAlert)
         }
+    }
+
+    private func restoreIssue(for error: Error) -> SessionRestoreIssue {
+        if let cloudError = error as? CloudError {
+            switch cloudError {
+            case .accountMismatch, .server(status: 401, code: "PGRST301"),
+                 .server(status: 401, code: "PGRST303"):
+                return .signInRequired
+            default:
+                break
+            }
+        }
+        return SessionRestoreIssue(authCode: (error as? AuthError)?.errorCode.rawValue,
+                                   transportCode: (error as? URLError)?.code)
+    }
+
+    private func showSessionIssue(_ issue: SessionRestoreIssue, showAlert: Bool) {
+        sessionIssue = issue
+        authStatus = .offline
+        profileLoadStatus = hasProfile ? .ready : .unavailable
+        if showAlert { message = issue.message }
+    }
+
+    func beginSignInAgain() {
+        guard authStatus == .offline, sessionIssue == .signInRequired, !busy else { return }
+        clearUser()
+        message = nil
+        authStatus = .signedOut
+    }
+
+    private func openAuthenticatedAccount(_ user: User) throws {
+        try configureStorage(for: user.id)
+        try cloud?.rememberOfflineAccount(OfflineAccount(user))
+        userEmail = user.email ?? ""
+        sessionIssue = nil
     }
 
     func login(email: String, password: String) async {
@@ -313,8 +365,7 @@ final class AppStore: ObservableObject {
             guard let cloud = self.cloud else { return }
             let session = try await cloud.login(email: email, password: password)
             UserDefaults.standard.removeObject(forKey: self.signupLoginKey)
-            try self.configureStorage(for: session.user.id)
-            self.userEmail = session.user.email ?? ""
+            try self.openAuthenticatedAccount(session.user)
             self.authStatus = .authenticated
             await self.completeInitialProfileLoad()
         }
@@ -349,8 +400,7 @@ final class AppStore: ObservableObject {
             guard let cloud = self.cloud else { return }
             let session = try await cloud.googleLogin()
             UserDefaults.standard.removeObject(forKey: self.signupLoginKey)
-            try self.configureStorage(for: session.user.id)
-            self.userEmail = session.user.email ?? ""
+            try self.openAuthenticatedAccount(session.user)
             self.authStatus = .authenticated
             await self.completeInitialProfileLoad()
         }
@@ -384,8 +434,7 @@ final class AppStore: ObservableObject {
                 self.message = nil
                 return
             }
-            try self.configureStorage(for: session.user.id)
-            self.userEmail = session.user.email ?? ""
+            try self.openAuthenticatedAccount(session.user)
             self.authStatus = flow == "recovery" ? .passwordRecovery : .authenticated
             if flow != "recovery" { await self.completeInitialProfileLoad() }
         }
@@ -406,6 +455,7 @@ final class AppStore: ObservableObject {
     func logout() async {
         busy = true
         defer { busy = false }
+        cloud?.forgetOfflineAccount()
         do {
             try await cloud?.logout()
         } catch {
@@ -428,6 +478,7 @@ final class AppStore: ObservableObject {
         await performAuth(defaultError: "A fiók törlése nem sikerült; semmilyen helyi adatot nem töröltünk.") {
             guard let cloud = self.cloud else { return }
             try await cloud.deleteAccount()
+            cloud.forgetOfflineAccount()
             try self.catalogStore?.reset()
             try self.fileStore?.reset()
             try self.syncStore?.reset()
@@ -587,38 +638,32 @@ final class AppStore: ObservableObject {
     }
 
     func retrySync() {
-        Task {
-            if authStatus == .offline, let cloud {
-                do {
-                    let session = try await cloud.validSession()
-                    userEmail = session.user.email ?? ""
-                    authStatus = .authenticated
-                } catch {
-                    message = "Még nincs hálózati kapcsolat. A helyi névjegy változatlanul megmaradt."
-                    return
-                }
-            }
-            do {
-                try await refreshBusinessCardCatalog()
-            } catch {
-                message = error.localizedDescription
-            }
-            await synchronizeAllBusinessCards()
-            await refreshFeatureFlags()
-            profileLoadStatus = hasProfile || syncStatus != .failed ? .ready : .unavailable
-        }
+        Task { await refreshBusinessCards(showAlert: true) }
     }
 
     /// Reconciles the owner-scoped catalog whenever the app becomes active or
     /// the user pulls to refresh. This is what makes a card created on Android,
     /// the web, or another iPhone appear without signing out and back in.
-    func refreshBusinessCards() async {
-        guard !uiTesting, !busy, authStatus == .authenticated else { return }
+    func refreshBusinessCards(showAlert: Bool = false) async {
+        guard !uiTesting, !busy else { return }
+        if authStatus == .offline, sessionIssue != .signInRequired {
+            await restoreOnlineSession(showAlert: showAlert)
+            return
+        }
+        guard authStatus == .authenticated, let ownerID = userID else { return }
         do {
             try await refreshBusinessCardCatalog()
             await synchronizeAllBusinessCards()
-            profileLoadStatus = .ready
+            guard userID == ownerID, authStatus == .authenticated else { return }
+            if showAlert { await refreshFeatureFlags() }
+            profileLoadStatus = hasProfile || syncStatus != .failed ? .ready : .unavailable
         } catch {
+            guard userID == ownerID else { return }
+            let issue = restoreIssue(for: error)
+            if issue != .serviceUnavailable {
+                showSessionIssue(issue, showAlert: showAlert)
+                return
+            }
             if businessCards.isEmpty { profileLoadStatus = .unavailable }
             message = error.localizedDescription
         }
@@ -945,6 +990,11 @@ final class AppStore: ObservableObject {
             try updateActiveCardSnapshot()
         } catch let error as CloudError {
             guard userID == id else { return }
+            if restoreIssue(for: error) == .signInRequired {
+                syncStatus = .failed
+                showSessionIssue(.signInRequired, showAlert: false)
+                return
+            }
             if case .profileConflict = error {
                 if var latest = try? metadataStore.load() {
                     latest.conflict = true
@@ -958,6 +1008,11 @@ final class AppStore: ObservableObject {
         } catch {
             guard userID == id else { return }
             syncStatus = .failed
+            let issue = restoreIssue(for: error)
+            if issue != .serviceUnavailable {
+                showSessionIssue(issue, showAlert: false)
+                return
+            }
             let text = "A névjegy mentve. A szinkron később folytatódik."
             syncFailureMessage = text
             message = text
@@ -1136,12 +1191,18 @@ final class AppStore: ObservableObject {
         do {
             try await refreshBusinessCardCatalog()
         } catch {
+            let issue = restoreIssue(for: error)
+            if issue != .serviceUnavailable {
+                showSessionIssue(issue, showAlert: true)
+                return
+            }
             if businessCards.isEmpty {
                 syncStatus = .failed
                 message = error.localizedDescription
             }
         }
         await synchronizeAllBusinessCards()
+        guard authStatus == .authenticated else { return }
         await refreshFeatureFlags()
         profileLoadStatus = hasProfile || syncStatus != .failed ? .ready : .unavailable
     }
@@ -1165,6 +1226,7 @@ final class AppStore: ObservableObject {
         storageError = nil
         syncStatus = .localOnly
         profileLoadStatus = .loading
+        sessionIssue = nil
         featureFlags = AppFeatureFlags()
         syncInFlight = false
         syncAgain = false
@@ -1239,7 +1301,7 @@ struct AppGate: View {
                 LaunchScreen()
 
             case .signedOut:
-                AuthScreen().id("auth-clean-login")
+                AuthScreen(initialEmail: store.lastLoginEmail).id("auth-clean-login")
 
             case .verificationSent(let email):
                 RegistrationVerificationScreen(email: email) {
@@ -1266,9 +1328,10 @@ struct AppGate: View {
                     VizitScreen {
                         VizitErrorState(
                             title: "A névjegy most nem tölthető be",
-                            message: "Nem nyitjuk meg az újprofil-varázslót, amíg nem derül ki biztosan, hogy ehhez a fiókhoz még nincs névjegy.",
-                            retryTitle: "Újrapróbálás",
-                            onRetry: store.retrySync
+                            message: store.sessionIssue?.message
+                                ?? "A névjegy ellenőrzéséhez csatlakozz újra a VIZIT szolgáltatásához.",
+                            retryTitle: store.sessionIssue == .signInRequired ? "Újra bejelentkezem" : "Újrapróbálás",
+                            onRetry: store.sessionIssue == .signInRequired ? store.beginSignInAgain : store.retrySync
                         )
                         .padding(.horizontal, VizitSpace.md)
                     }

@@ -28,6 +28,18 @@ struct HomeScreen: View {
 
                     if let issue = store.storageError {
                         VizitBanner(text: issue, tone: .error).padding(.horizontal, 16)
+                    } else if let issue = store.sessionIssue {
+                        VStack(spacing: 8) {
+                            VizitBanner(text: issue.message, tone: .warning)
+                            if issue == .signInRequired {
+                                VizitButton(title: "Újra bejelentkezem", kind: .secondary,
+                                            action: store.beginSignInAgain)
+                            } else {
+                                VizitButton(title: "Újrapróbálás", kind: .secondary,
+                                            action: store.retrySync)
+                            }
+                        }
+                        .padding(.horizontal, 16)
                     } else if store.authStatus == .offline || [.pending, .conflict, .failed].contains(store.syncStatus) {
                         VizitBanner(text: store.syncStatus.label, tone: store.syncStatus.tone)
                             .padding(.horizontal, 16)
@@ -2496,7 +2508,11 @@ struct SettingsScreen: View {
                                 supporting: store.syncStatus.label,
                                 showsChevron: false
                             )
-                            if [.pending, .failed].contains(store.syncStatus), store.isOnline {
+                            if store.sessionIssue == .signInRequired {
+                                VizitDivider()
+                                VizitRow(label: "Újra bejelentkezem", systemImage: "person.crop.circle.badge.exclamationmark",
+                                         action: store.beginSignInAgain)
+                            } else if store.sessionIssue != nil || [.pending, .failed].contains(store.syncStatus) {
                                 VizitDivider()
                                 VizitRow(label: "Szinkron újrapróbálása", systemImage: "arrow.clockwise") {
                                     store.retrySync()

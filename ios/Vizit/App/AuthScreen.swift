@@ -16,12 +16,16 @@ struct AuthScreen: View {
     @EnvironmentObject private var store: AppStore
     @State private var mode: AuthMode = .login
     @State private var name = ""
-    @State private var email = ""
+    @State private var email: String
     @State private var password = ""
     @State private var confirmation = ""
     @State private var legalAccepted = false
     @State private var forgotPassword = false
     @State private var passwordResetSent = false
+
+    init(initialEmail: String = "") {
+        _email = State(initialValue: initialEmail)
+    }
 
     private func select(_ next: AuthMode) {
         guard next != mode else { return }

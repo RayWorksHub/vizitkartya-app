@@ -98,6 +98,21 @@ final class VizitUITests: XCTestCase {
         XCTAssertTrue(app.images["share.qr"].waitForExistence(timeout: 5))
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "ZIP-wizard-created-contact-QR"; shot.lifetime = .keepAlways; add(shot)
+
+        app.terminate()
+        app.launchArguments = ["--ui-testing", "--ui-test-stale-session"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["card.name"].waitForExistence(timeout: 5))
+        let signInAgain = app.buttons["Újra bejelentkezem"]
+        XCTAssertTrue(signInAgain.waitForExistence(timeout: 5))
+        signInAgain.tap()
+        XCTAssertTrue(app.buttons["auth.submit"].waitForExistence(timeout: 5))
+
+        app.terminate()
+        app.launchArguments = ["--ui-testing"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["card.name"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["card.name"].label, "Teszt Elek")
     }
 
     func testEmptyProfileShowsValidation() {

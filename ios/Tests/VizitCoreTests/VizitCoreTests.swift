@@ -287,6 +287,16 @@ final class VizitCoreTests: XCTestCase {
                                               httpStatus: 500, diagnostic: "server error"))
     }
 
+    func testSessionRestoreDistinguishesRejectedCredentialsAndConnectivity() {
+        for code in ["session_not_found", "refresh_token_not_found", "bad_jwt", "user_not_found"] {
+            XCTAssertEqual(SessionRestoreIssue(authCode: code, transportCode: nil), .signInRequired)
+        }
+        XCTAssertEqual(SessionRestoreIssue(authCode: nil, transportCode: .notConnectedToInternet), .disconnected)
+        XCTAssertEqual(SessionRestoreIssue(authCode: nil, transportCode: .networkConnectionLost), .disconnected)
+        XCTAssertEqual(SessionRestoreIssue(authCode: nil, transportCode: .timedOut), .serviceUnavailable)
+        XCTAssertEqual(SessionRestoreIssue(authCode: "unexpected_failure", transportCode: nil), .serviceUnavailable)
+    }
+
     func testPasswordResetCooldownCannotGoNegative() {
         let request = Date(timeIntervalSince1970: 100)
         XCTAssertEqual(PasswordResetPolicy.remainingSeconds(since: request,

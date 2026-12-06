@@ -80,6 +80,38 @@ public enum AuthOperation: Sendable, Equatable {
     case passwordChange
 }
 
+public enum SessionRestoreIssue: Sendable, Equatable {
+    case signInRequired
+    case disconnected
+    case serviceUnavailable
+
+    public init(authCode: String?, transportCode: URLError.Code?) {
+        switch authCode {
+        case "session_not_found", "session_expired", "refresh_token_not_found",
+             "refresh_token_already_used", "bad_jwt", "user_not_found", "user_banned":
+            self = .signInRequired
+        default:
+            switch transportCode {
+            case .notConnectedToInternet, .networkConnectionLost:
+                self = .disconnected
+            default:
+                self = .serviceUnavailable
+            }
+        }
+    }
+
+    public var message: String {
+        switch self {
+        case .signInRequired:
+            return "A mentett bejelentkezés már érvénytelen. A szinkronizáláshoz lépj be újra."
+        case .disconnected:
+            return "Nincs hálózati kapcsolat. A helyi névjegyek a készüléken elérhetők."
+        case .serviceUnavailable:
+            return "A bejelentkezési szolgáltatás most nem érhető el. Próbáld újra később."
+        }
+    }
+}
+
 /// Turns stable Supabase Auth error codes into actionable, non-sensitive copy.
 /// Unknown failures intentionally fall back to the operation-specific message.
 public enum AuthFailureMessage {

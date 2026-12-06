@@ -244,9 +244,20 @@ enum RESTURLBuilder {
     }
 }
 
+struct OfflineAccount: Codable {
+    let id: UUID
+    let email: String
+
+    init(_ user: User) {
+        id = user.id
+        email = user.email ?? ""
+    }
+}
+
 final class CloudService: @unchecked Sendable {
     private static let authStorageService = "hu.rayworks.vizit.ios.session"
     private static let authStorageKey = "vizit-auth-session"
+    private static let offlineAccountKey = "vizit-offline-account"
     private static let passwordResetRequestedAtKey = "vizit-password-reset-requested-at"
 
     let configuration: AppConfiguration
@@ -257,7 +268,7 @@ final class CloudService: @unchecked Sendable {
     init(configuration: AppConfiguration) {
         self.configuration = configuration
         let sessionConfiguration = URLSessionConfiguration.ephemeral
-        sessionConfiguration.waitsForConnectivity = true
+        sessionConfiguration.waitsForConnectivity = false
         sessionConfiguration.timeoutIntervalForRequest = 30
         sessionConfiguration.requestCachePolicy = .reloadIgnoringLocalCacheData
         http = URLSession(configuration: sessionConfiguration)
@@ -283,7 +294,28 @@ final class CloudService: @unchecked Sendable {
 
     var cachedSession: Session? { client.auth.currentSession }
 
+    var offlineAccount: OfflineAccount? {
+        guard let data = try? authStorage.retrieve(key: Self.offlineAccountKey) else { return nil }
+        return try? JSONDecoder().decode(OfflineAccount.self, from: data)
+    }
+
+    func rememberOfflineAccount(_ account: OfflineAccount) throws {
+        let data = try JSONEncoder().encode(account)
+        try authStorage.store(key: Self.offlineAccountKey, value: data)
+    }
+
+    func forgetOfflineAccount() {
+        try? authStorage.remove(key: Self.offlineAccountKey)
+    }
+
     func validSession() async throws -> Session { try await client.auth.session }
+
+    func restoredUser() async throws -> User {
+        let session = try await validSession()
+        let user = try await client.auth.user(jwt: session.accessToken)
+        guard user.id == session.user.id else { throw CloudError.accountMismatch }
+        return user
+    }
 
     @discardableResult
     private func requireOwnerSession(_ ownerID: UUID) async throws -> Session {
