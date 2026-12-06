@@ -333,8 +333,10 @@ final class AppStore: ObservableObject {
                 break
             }
         }
-        return SessionRestoreIssue(authCode: (error as? AuthError)?.errorCode.rawValue,
-                                   transportCode: (error as? URLError)?.code)
+        let authError = error as? AuthError
+        return SessionRestoreIssue(authCode: authError?.errorCode.rawValue,
+                                   transportCode: (error as? URLError)?.code,
+                                   authMessage: authError?.message)
     }
 
     private func showSessionIssue(_ issue: SessionRestoreIssue, showAlert: Bool) {

@@ -295,6 +295,12 @@ final class VizitCoreTests: XCTestCase {
         XCTAssertEqual(SessionRestoreIssue(authCode: nil, transportCode: .networkConnectionLost), .disconnected)
         XCTAssertEqual(SessionRestoreIssue(authCode: nil, transportCode: .timedOut), .serviceUnavailable)
         XCTAssertEqual(SessionRestoreIssue(authCode: "unexpected_failure", transportCode: nil), .serviceUnavailable)
+        XCTAssertEqual(
+            SessionRestoreIssue(authCode: "validation_failed", transportCode: nil,
+                                authMessage: "Refresh token is not valid"),
+            .signInRequired
+        )
+        XCTAssertEqual(SessionRestoreIssue(authCode: "validation_failed", transportCode: nil), .serviceUnavailable)
     }
 
     func testPasswordResetCooldownCannotGoNegative() {

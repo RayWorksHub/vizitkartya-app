@@ -85,10 +85,12 @@ public enum SessionRestoreIssue: Sendable, Equatable {
     case disconnected
     case serviceUnavailable
 
-    public init(authCode: String?, transportCode: URLError.Code?) {
+    public init(authCode: String?, transportCode: URLError.Code?, authMessage: String? = nil) {
         switch authCode {
         case "session_not_found", "session_expired", "refresh_token_not_found",
              "refresh_token_already_used", "bad_jwt", "user_not_found", "user_banned":
+            self = .signInRequired
+        case "validation_failed" where authMessage == "Refresh token is not valid":
             self = .signInRequired
         default:
             switch transportCode {
